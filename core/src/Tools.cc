@@ -444,11 +444,24 @@ bool tools::averageState(const TVectorD& state1, const TMatrixDSym& cov1,
   transposedInvert(S1, S1inv);
   transposedInvert(S2, S2inv);
 
-  // Assemble A = (S1inv; S2inv) and b = (S1inv.state1; S2inv.state2).  A is zero-filled
-  // by its constructor, so the strictly-upper-triangular halves of the two
-  // lower-triangular blocks stay zero and only j <= i is written.
-  TMatrixD A(2*nRows, nRows);
-  TVectorD b(2*nRows);
+  // Assemble A = (S1inv; S2inv) and b = (S1inv.state1; S2inv.state2).  A is zero-filled,
+  // so the strictly-upper-triangular halves of the two lower-triangular blocks stay
+  // zero and only j <= i is written.  A (2n x n) and b (2n) exceed the inline storage
+  // of TMatrixT/TVectorT, so for the usual state sizes they work on stack arrays
+  // (Use(); QR() never resizes them) instead of being heap allocated on every call.
+  constexpr int kMaxStackRows = 7;
+  double AStack[2*kMaxStackRows*kMaxStackRows];
+  double bStack[2*kMaxStackRows];
+  TMatrixD A;
+  TVectorD b;
+  if (nRows <= kMaxStackRows) {
+    A.Use(2*nRows, nRows, AStack);
+    A.Zero();
+    b.Use(2*nRows, bStack);
+  } else {
+    A.ResizeTo(2*nRows, nRows);
+    b.ResizeTo(2*nRows);
+  }
   double *const AData = A.GetMatrixArray();
   double *const bData = b.GetMatrixArray();
   const double* const S1invData = S1inv.GetMatrixArray();
@@ -473,10 +486,12 @@ bool tools::averageState(const TVectorD& state1, const TMatrixDSym& cov1,
   // QR decomposition: R (upper triangular) ends up in the top nRows rows of A,
   // and Q'b in b (only its first nRows entries are needed below).
   QR(A, b);
-  A.ResizeTo(nRows, nRows);
+  // R = top nRows rows of A (A itself may not be resized: it can use stack storage).
+  TMatrixD R(nRows, nRows);
+  std::copy(AData, AData + nRows*nRows, R.GetMatrixArray());
 
   // avgCovFactor = (R')^-1 (lower triangular); avgCov = avgCovFactor' avgCovFactor.
-  transposedInvert(A, avgCovFactor);
+  transposedInvert(R, avgCovFactor);
 
   // Averaged state = R^-1 . (top of Q'b), i.e. avgCovFactor' . (Q'b).
   const double* const invData = avgCovFactor.GetMatrixArray();

@@ -8,14 +8,21 @@
 //   mtBenchmark <threads> <totalFits> [tgeo|analytic|noEffects]
 //
 // Material modes:
-//   tgeo     - genfit::TGeoMaterialInterface (default; ROOT's TGeo navigation is
-//              not concurrency safe, so its usage is serialized)
+//   tgeo     - genfit::TGeoMaterialInterface (default): TGeo multi-threaded mode
+//              (TGeoManager::SetMaxThreads), one TGeoNavigator per thread, no locks
 //   analytic - genfit::ShellMaterialInterface: a thread-safe, non-TGeo material
-//              model of the same geometry, so nothing is serialized
+//              model of the same geometry (cross-check of the TGeo scaling)
 //   noEffects - material effects disabled per worker thread (upper scaling bound)
 //
 // The events and their measurements are generated deterministically per event
 // index, so the checksum is identical for every thread count within a mode.
+//
+// Scaling note: a fit makes many small heap allocations (TMatrix/TVector temporaries).
+// With default glibc malloc settings the per-thread arenas grow and shrink their heaps
+// with one mprotect() per step, which serializes in the kernel on the process memory
+// map and caps scaling at ~8 threads. That is an allocator setting, not GenFit: run with
+//   GLIBC_TUNABLES=glibc.malloc.top_pad=268435456:glibc.malloc.trim_threshold=1073741824
+// or with jemalloc/tcmalloc (LD_PRELOAD) to measure GenFit's own scaling.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -101,6 +108,9 @@ int main(int argc, char** argv) {
   gRandom->SetSeed(42);
   new TGeoManager("Geometry", "Geane geometry");
   TGeoManager::Import("genfitGeom.root");
+  // Enable TGeo's multi-threaded mode (per-thread navigators and shape state) once,
+  // on the main thread, after the geometry is closed and before workers start.
+  if (nThreads > 1) gGeoManager->SetMaxThreads(nThreads);
   genfit::FieldManager::getInstance()->init(new genfit::ConstField(0., 0., 15.));
 
   genfit::Material siliconMat, airMat;
@@ -154,7 +164,7 @@ int main(int argc, char** argv) {
   for (double p : partial) checksum += p;
 
   const double wall = std::chrono::duration<double>(t1 - t0).count();
-  printf("threads=%2d fits=%4d wall=%7.3f s  rate=%8.1f fits/s  checksum=%.6f\n",
+  printf("threads=%2d fits=%4d wall=%7.3f s  rate=%8.1f fits/s  checksum=%.12f\n",
          nThreads, totalFits, wall, totalFits / wall, checksum);
   return 0;
 }

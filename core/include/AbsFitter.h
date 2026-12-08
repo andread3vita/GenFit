@@ -22,7 +22,6 @@
 
 #pragma once
 
-#include <mutex>
 
 namespace genfit {
 
@@ -31,14 +30,15 @@ class AbsTrackRep;
 
 /**
  * @brief Abstract base class for fitters.
+ *
+ * Threading: a fitter keeps its configuration and per-fit scratch state in the
+ * object, so use one fitter per thread (they are cheap); different fitters can
+ * process different Tracks concurrently without locking.
  */
 class AbsFitter {
  public:
   AbsFitter() : debugLvl_(0) {}
   virtual ~AbsFitter() {}
-
-  //! Per-object operation lock: serializes concurrent calls on this fitter.
-  std::recursive_mutex& usageMutex() const { return usageMutex_; }
 
   /**
    * Process Track with one AbsTrackRep of the Track. Optionally resort the hits if necessary (and supported by the fitter)
@@ -56,10 +56,6 @@ class AbsFitter {
  protected:
 
   unsigned int debugLvl_;
-
- private:
-
-  mutable std::recursive_mutex usageMutex_;
 
 };
 

@@ -293,14 +293,6 @@ void MaterialEffects::stepper(const RKTrackRep* rep,
   state7[1] += limits.getStepSign() * minStep * state7[4];
   state7[2] += limits.getStepSign() * minStep * state7[5];
 
-  // The navigator state persists between the interface calls below (see
-  // AbsMaterialInterface::usageMutex()), so hold the interface's usage mutex for
-  // the whole sequence.
-  std::unique_lock<std::mutex> interfaceLock;
-  if (std::mutex* usageMutex = materialInterface_->usageMutex()) {
-    interfaceLock = std::unique_lock<std::mutex>(*usageMutex);
-  }
-
   materialInterface_->initTrack(state7[0], state7[1], state7[2],
                                 limits.getStepSign() * state7[3], limits.getStepSign() * state7[4], limits.getStepSign() * state7[5]);
 
@@ -861,10 +853,6 @@ void MaterialEffects::setDebugLvl(unsigned int lvl) {
 
 
 void MaterialEffects::drawdEdx(int pdg) {
-  std::unique_lock<std::mutex> interfaceLock;
-  if (materialInterface_ && materialInterface_->usageMutex()) {
-    interfaceLock = std::unique_lock<std::mutex>(*materialInterface_->usageMutex());
-  }
   pdg_ = pdg;
   this->getParticleParameters();
 

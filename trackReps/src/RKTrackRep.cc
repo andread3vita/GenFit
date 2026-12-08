@@ -85,7 +85,6 @@ double RKTrackRep::extrapolateToPlane(StateOnPlane& state,
     bool stopAtBoundary,
     bool calcJacobianNoise) const {
 
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   if (debugLvl_ > 0) {
     debugOut << "RKTrackRep::extrapolateToPlane()\n";
   }
@@ -142,7 +141,6 @@ double RKTrackRep::extrapolateToLine(StateOnPlane& state,
     bool stopAtBoundary,
     bool calcJacobianNoise) const {
 
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   if (debugLvl_ > 0) {
     debugOut << "RKTrackRep::extrapolateToLine()\n";
   }
@@ -362,7 +360,6 @@ double RKTrackRep::extrapolateToCylinder(StateOnPlane& state,
     bool stopAtBoundary,
     bool calcJacobianNoise) const {
 
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   if (debugLvl_ > 0) {
     debugOut << "RKTrackRep::extrapolateToCylinder()\n";
   }
@@ -488,7 +485,6 @@ double RKTrackRep::extrapolateToCone(StateOnPlane& state,
     bool stopAtBoundary,
     bool calcJacobianNoise) const {
 
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   if (debugLvl_ > 0) {
     debugOut << "RKTrackRep::extrapolateToCone()\n";
   }
@@ -622,7 +618,6 @@ double RKTrackRep::extrapolateToSphere(StateOnPlane& state,
     bool stopAtBoundary,
     bool calcJacobianNoise) const {
 
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   if (debugLvl_ > 0) {
     debugOut << "RKTrackRep::extrapolateToSphere()\n";
   }
@@ -733,7 +728,6 @@ double RKTrackRep::extrapolateBy(StateOnPlane& state,
     bool stopAtBoundary,
     bool calcJacobianNoise) const {
 
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   if (debugLvl_ > 0) {
     debugOut << "RKTrackRep::extrapolateBy()\n";
   }
@@ -833,7 +827,6 @@ TVector3 RKTrackRep::getPos(const StateOnPlane& state) const {
 
 
 TVector3 RKTrackRep::getMom(const StateOnPlane& state) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   M1x7 state7 = {{0, 0, 0, 0, 0, 0, 0}};
   getState7(state, state7);
 
@@ -844,7 +837,6 @@ TVector3 RKTrackRep::getMom(const StateOnPlane& state) const {
 
 
 void RKTrackRep::getPosMom(const StateOnPlane& state, TVector3& pos, TVector3& mom) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   M1x7 state7 = {{0, 0, 0, 0, 0, 0, 0}};
   getState7(state, state7);
 
@@ -855,7 +847,6 @@ void RKTrackRep::getPosMom(const StateOnPlane& state, TVector3& pos, TVector3& m
 
 
 void RKTrackRep::getPosMomCov(const MeasuredStateOnPlane& state, TVector3& pos, TVector3& mom, TMatrixDSym& cov) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   getPosMom(state, pos, mom);
   cov.ResizeTo(6,6);
   transformPM6(state, *((M6x6*) cov.GetMatrixArray()));
@@ -863,7 +854,6 @@ void RKTrackRep::getPosMomCov(const MeasuredStateOnPlane& state, TVector3& pos, 
 
 
 TMatrixDSym RKTrackRep::get6DCov(const MeasuredStateOnPlane& state) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   TMatrixDSym cov(6);
   transformPM6(state, *((M6x6*) cov.GetMatrixArray()));
 
@@ -872,7 +862,6 @@ TMatrixDSym RKTrackRep::get6DCov(const MeasuredStateOnPlane& state) const {
 
 
 double RKTrackRep::getCharge(const StateOnPlane& state) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   if (dynamic_cast<const MeasurementOnPlane*>(&state) != nullptr) {
     Exception exc("RKTrackRep::getCharge - cannot get charge from MeasurementOnPlane",__LINE__,__FILE__);
@@ -891,7 +880,6 @@ double RKTrackRep::getCharge(const StateOnPlane& state) const {
 
 
 double RKTrackRep::getMomMag(const StateOnPlane& state) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   // p = q / qop
   double p = getCharge(state)/state.getState()(0);
   assert (p>=0);
@@ -900,7 +888,6 @@ double RKTrackRep::getMomMag(const StateOnPlane& state) const {
 
 
 double RKTrackRep::getMomVar(const MeasuredStateOnPlane& state) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   if (dynamic_cast<const MeasurementOnPlane*>(&state) != nullptr) {
     Exception exc("RKTrackRep::getMomVar - cannot get momVar from MeasurementOnPlane",__LINE__,__FILE__);
@@ -958,14 +945,28 @@ void RKTrackRep::calcForwardJacobianAndNoise(const M1x7& startState7, const DetP
     throw exc;
   }
 
+  // 7x7 matrices exceed TMatrixT's inline storage (25 elements), so they would be
+  // heap allocated on every extrapolation. jac, noise, stepJac and stepNoise are
+  // never resized, so they work on stack arrays (TMatrixT::Use()) instead; the
+  // arithmetic is unchanged.
+  M7x7 jacData, noiseData, stepJacData, stepNoiseData;
+  TMatrixD jac;
+  jac.Use(7, 7, jacData.begin());
+  TMatrixDSym noise;
+  noise.Use(7, noiseData.begin());
+
   // The Jacobians returned from RKutta are transposed.
-  TMatrixD jac(TMatrixD::kTransposed, TMatrixD(7, 7, ExtrapSteps_.back().jac7_.begin()));
-  TMatrixDSym noise(7, ExtrapSteps_.back().noise7_.begin());
+  jac.SetMatrixArray(ExtrapSteps_.back().jac7_.begin());
+  jac.T();
+  noise.SetMatrixArray(ExtrapSteps_.back().noise7_.begin());
   if (ExtrapSteps_.size() > 1) {
-    // The 7x7 buffers are allocated once and refilled inside the loop.
-    TMatrixDSym stepNoise(7);
+    // Refilled inside the loop. transportedNoise is the output of tools::similarity(),
+    // which resizes its output, so it has to own its storage.
+    TMatrixDSym stepNoise;
+    stepNoise.Use(7, stepNoiseData.begin());
     TMatrixDSym transportedNoise(7);
-    TMatrixD stepJac(7, 7);
+    TMatrixD stepJac;
+    stepJac.Use(7, 7, stepJacData.begin());
     for (int i = ExtrapSteps_.size() - 2; i >= 0; --i) {
       stepNoise.SetMatrixArray(ExtrapSteps_[i].noise7_.begin());
       tools::similarity(jac, stepNoise, transportedNoise);
@@ -1002,7 +1003,6 @@ void RKTrackRep::calcForwardJacobianAndNoise(const M1x7& startState7, const DetP
 }
 
 void RKTrackRep::getForwardJacobianAndNoise(TMatrixD& jacobian, TMatrixDSym& noise) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   jacobian.ResizeTo(5,5);
   jacobian = fJacobian_;
@@ -1013,7 +1013,6 @@ void RKTrackRep::getForwardJacobianAndNoise(TMatrixD& jacobian, TMatrixDSym& noi
 }
 
 void RKTrackRep::getForwardJacobianAndNoise(TMatrixD& jacobian, TMatrixDSym& noise, TVectorD& deltaState) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   jacobian.ResizeTo(5,5);
   jacobian = fJacobian_;
@@ -1038,7 +1037,6 @@ void RKTrackRep::getForwardJacobianAndNoise(TMatrixD& jacobian, TMatrixDSym& noi
 
 
 void RKTrackRep::getBackwardJacobianAndNoise(TMatrixD& jacobian, TMatrixDSym& noise, TVectorD& deltaState) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   if (debugLvl_ > 0) {
     debugOut << "RKTrackRep::getBackwardJacobianAndNoise " << std::endl;
@@ -1079,7 +1077,6 @@ void RKTrackRep::getBackwardJacobianAndNoise(TMatrixD& jacobian, TMatrixDSym& no
 
 
 std::vector<genfit::MatStep> RKTrackRep::getSteps() const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   // Todo: test
 
@@ -1100,7 +1097,6 @@ std::vector<genfit::MatStep> RKTrackRep::getSteps() const {
 
 
 double RKTrackRep::getRadiationLenght() const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   // Todo: test
 
@@ -1121,7 +1117,6 @@ double RKTrackRep::getRadiationLenght() const {
 
 
 void RKTrackRep::setPosMom(StateOnPlane& state, const TVector3& pos, const TVector3& mom) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   if (state.getRep() != this){
     Exception exc("RKTrackRep::setPosMom ==> state is defined wrt. another TrackRep",__LINE__,__FILE__);
@@ -1192,7 +1187,6 @@ void RKTrackRep::setPosMom(StateOnPlane& state, const TVector3& pos, const TVect
 
 
 void RKTrackRep::setPosMom(StateOnPlane& state, const TVectorD& state6) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   if (state6.GetNrows()!=6){
     Exception exc("RKTrackRep::setPosMom ==> state has to be 6d (x, y, z, px, py, pz)",__LINE__,__FILE__);
     throw exc;
@@ -1202,7 +1196,6 @@ void RKTrackRep::setPosMom(StateOnPlane& state, const TVectorD& state6) const {
 
 
 void RKTrackRep::setPosMomErr(MeasuredStateOnPlane& state, const TVector3& pos, const TVector3& mom, const TVector3& posErr, const TVector3& momErr) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   // TODO: test!
 
@@ -1245,7 +1238,6 @@ void RKTrackRep::setPosMomErr(MeasuredStateOnPlane& state, const TVector3& pos, 
 
 
 void RKTrackRep::setPosMomCov(MeasuredStateOnPlane& state, const TVector3& pos, const TVector3& mom, const TMatrixDSym& cov6x6) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   if (cov6x6.GetNcols()!=6 || cov6x6.GetNrows()!=6){
     Exception exc("RKTrackRep::setPosMomCov ==> cov has to be 6x6 (x, y, z, px, py, pz)",__LINE__,__FILE__);
@@ -1264,7 +1256,6 @@ void RKTrackRep::setPosMomCov(MeasuredStateOnPlane& state, const TVector3& pos, 
 }
 
 void RKTrackRep::setPosMomCov(MeasuredStateOnPlane& state, const TVectorD& state6, const TMatrixDSym& cov6x6) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
 
   if (state6.GetNrows()!=6){
     Exception exc("RKTrackRep::setPosMomCov ==> state has to be 6d (x, y, z, px, py, pz)",__LINE__,__FILE__);
@@ -1322,7 +1313,6 @@ double RKTrackRep::RKPropagate(M1x7& state7,
                         double S,
                         bool varField,
                         bool calcOnlyLastRowOfJ) const {
-  std::lock_guard<std::recursive_mutex> lock(usageMutex_);
   // The algorithm is
   //  E Lund et al 2009 JINST 4 P04001 doi:10.1088/1748-0221/4/04/P04001
   //  "Track parameter propagation through the application of a new adaptive Runge-Kutta-Nyström method in the ATLAS experiment"
@@ -2716,8 +2706,6 @@ bool RKTrackRep::isSameType(const AbsTrackRep* other) {
 
 
 bool RKTrackRep::isSame(const AbsTrackRep* other) {
-  // Deliberately no usageMutex_ lock here: getPDG() locks each rep's own mutex
-  // separately, so two different usageMutex_ are never held at the same time.
   if (getPDG() != other->getPDG())
     return false;
 
