@@ -25,7 +25,12 @@
 #include <cassert>
 #include <cstring>
 #include <algorithm>
+#include <limits>
 #include <vector>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #include <TDecompChol.h>
 #include <TMatrixDSymEigen.h>
@@ -756,6 +761,26 @@ tools::kalmanUpdateSqrt(const TMatrixD& S,
   update = res;
   tools::transposedForwardSubstitution(a, update);
   update *= K;
+}
+
+
+bool tools::tuneMallocForMultithreading(size_t topPad, size_t trimThreshold)
+{
+#ifdef __GLIBC__
+  // mallopt takes an int; clamp so large requests do not wrap around.
+  const size_t intMax = static_cast<size_t>(std::numeric_limits<int>::max());
+  const int pad = static_cast<int>(std::min(topPad, intMax));
+  const int trim = static_cast<int>(std::min(trimThreshold, intMax));
+  // Setting M_TRIM_THRESHOLD also disables glibc's dynamic mmap threshold,
+  // which is what we want: the values stay fixed for the whole process.
+  const bool okPad = mallopt(M_TOP_PAD, pad) == 1;
+  const bool okTrim = mallopt(M_TRIM_THRESHOLD, trim) == 1;
+  return okPad && okTrim;
+#else
+  (void)topPad;
+  (void)trimThreshold;
+  return false;
+#endif
 }
 
 } /* End of namespace genfit */

@@ -20,9 +20,12 @@
 // Scaling note: a fit makes many small heap allocations (TMatrix/TVector temporaries).
 // With default glibc malloc settings the per-thread arenas grow and shrink their heaps
 // with one mprotect() per step, which serializes in the kernel on the process memory
-// map and caps scaling at ~8 threads. That is an allocator setting, not GenFit: run with
+// map and caps scaling at ~7x. That is an allocator setting, not GenFit. The benchmark
+// therefore calls genfit::tools::tuneMallocForMultithreading() at start-up, which
+// applies the same settings as
 //   GLIBC_TUNABLES=glibc.malloc.top_pad=268435456:glibc.malloc.trim_threshold=1073741824
-// or with jemalloc/tcmalloc (LD_PRELOAD) to measure GenFit's own scaling.
+// Set MTBENCH_DEFAULT_MALLOC=1 to keep glibc's defaults instead. jemalloc/tcmalloc
+// (LD_PRELOAD) remove the limit as well.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -50,6 +53,7 @@
 #include <Track.h>
 #include <TrackPoint.h>
 #include <Exception.h>
+#include <Tools.h>
 
 static void eventParams(int idx, TVector3& mom, unsigned& nMeas) {
   mom.SetXYZ(1., 0., 0.);
@@ -104,6 +108,12 @@ int main(int argc, char** argv) {
   const int nThreads = (argc > 1) ? atoi(argv[1]) : 1;
   const int totalFits = (argc > 2) ? atoi(argv[2]) : 128;
   const std::string mode = (argc > 3) ? argv[3] : "tgeo";
+
+  // Must run before any worker thread allocates; see the scaling note above.
+  const char* defaultMalloc = getenv("MTBENCH_DEFAULT_MALLOC");
+  const bool mallocTuned = !(defaultMalloc && strcmp(defaultMalloc, "1") == 0) &&
+                           genfit::tools::tuneMallocForMultithreading();
+  printf("malloc tuning: %s\n", mallocTuned ? "on" : "off");
 
   gRandom->SetSeed(42);
   new TGeoManager("Geometry", "Geane geometry");
